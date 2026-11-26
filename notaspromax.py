@@ -244,9 +244,9 @@ if arquivos_1 and arquivos_2:
         qps = pn.loc[pn["TIPO"] == "SAIDA", "QTD_PROMAX"].sum()
         qas = ext.loc[ext["MOV_EXTRATO"] == "SAIDA", "QTD_EXTRATO"].sum()
         r2[0].metric("Qtd ENTRADAS Promax", br(qpe))
-        r2[1].metric("CRÉDITO NO EXTRATO AMBEV(ENTRADA REVENDA", br(qae), delta=br(qae - qpe), delta_color="red")
+        r2[1].metric("DÉBITO NO EXTRATO AMBEV(SAÍDA REVENDA)", br(qae), delta=br(qae - qpe), delta_color="red")
         r2[2].metric("Qtd SAÍDAS Promax", br(qps))
-        r2[3].metric("DÉBITO NO EXTRATO AMBEV(SAÍDA REVENDA)", br(qas), delta=br(qas - qps), delta_color="red")
+        r2[3].metric("CRÉDITO NO EXTRATO AMBEV(ENTRADA REVENDA)", br(qas), delta=br(qas - qps), delta_color="red")
 
         # por produto: entradas e saídas de cada lado, e a diferença
         prod_prom = pn.pivot_table(index="MATERIAL", columns="TIPO", values="QTD_PROMAX", aggfunc="sum", fill_value=0)
