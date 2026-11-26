@@ -234,9 +234,9 @@ if arquivos_1 and arquivos_2:
 
         r1 = st.columns(4)
         r1[0].metric("Notas de ENTRADA no Promax", pe)
-        r1[1].metric("Notas de ENTRADA no AG", ae, delta=int(ae - pe), delta_color="red")
+        r1[1].metric("Notas de ENTRADA no EXTRATO AMBEV", ae, delta=int(ae - pe), delta_color="red")
         r1[2].metric("Notas de SAÍDA no Promax", ps)
-        r1[3].metric("Notas de SAÍDA no AG", as_, delta=int(as_ - ps), delta_color="red")
+        r1[3].metric("Notas de SAÍDA no EXTRATO AMBEV", as_, delta=int(as_ - ps), delta_color="red")
 
         r2 = st.columns(4)
         qpe = pn.loc[pn["TIPO"] == "ENTRADA", "QTD_PROMAX"].sum()
@@ -244,9 +244,9 @@ if arquivos_1 and arquivos_2:
         qps = pn.loc[pn["TIPO"] == "SAIDA", "QTD_PROMAX"].sum()
         qas = ext.loc[ext["MOV_EXTRATO"] == "SAIDA", "QTD_EXTRATO"].sum()
         r2[0].metric("Qtd ENTRADAS Promax", br(qpe))
-        r2[1].metric("Qtd ENTRADAS AG", br(qae), delta=br(qae - qpe), delta_color="red")
+        r2[1].metric("CRÉDITO NO EXTRATO AMBEV(ENTRADA REVENDA", br(qae), delta=br(qae - qpe), delta_color="red")
         r2[2].metric("Qtd SAÍDAS Promax", br(qps))
-        r2[3].metric("Qtd SAÍDAS AG", br(qas), delta=br(qas - qps), delta_color="red")
+        r2[3].metric("DÉBITO NO EXTRATO AMBEV(SAÍDA REVENDA)", br(qas), delta=br(qas - qps), delta_color="red")
 
         # por produto: entradas e saídas de cada lado, e a diferença
         prod_prom = pn.pivot_table(index="MATERIAL", columns="TIPO", values="QTD_PROMAX", aggfunc="sum", fill_value=0)
