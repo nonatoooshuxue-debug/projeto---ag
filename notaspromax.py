@@ -270,12 +270,12 @@ if arquivos_1 and arquivos_2:
         def add_obs(mask, texto):
             mask = pd.Series(np.asarray(mask), index=conf_nota.index).fillna(False)
             obs.loc[mask] = obs.loc[mask].where(obs.loc[mask] == "", obs.loc[mask] + " | ") + texto
-        add_obs((conf_nota["_merge"] != "both") & nota_nos_dois, "Nota existe nos dois lados, mas este produto só aparece em um deles")
-        add_obs(m_antes_ag, "Emitida antes do início do extrato do AG (provável lançamento no mês anterior)")
-        add_obs(m_fim_ag, "Emitida no último dia do extrato (pode entrar no AG só no próximo mês)")
-        add_obs(m_antes_promax, "Nº menor que a 1ª saída do Promax do período (provável emissão no mês anterior)")
-        add_obs(conf_nota["ESTORNO_AG"].fillna(False).astype(bool), "AG tem débito e crédito (devolução/estorno): comparado pelo saldo líquido")
-        add_obs(conf_nota["TIPOS_AG"].fillna("").str.contains("621"), "Movimento tipo 621 no AG (diferente de Z15/Z16/Z90): conferir se é nota normal")
+        add_obs((conf_nota["_merge"] != "both") & nota_nos_dois, "A nota está no Promax e no AG, mas este produto só aparece de um lado. Conferir a linha deste produto na nota.")
+        add_obs(m_antes_ag, "Nota emitida antes do 1º dia do extrato do AG. Provavelmente foi lançada no AG no mês anterior. Conferir no extrato do mês passado.")
+        add_obs(m_fim_ag, "Nota emitida no último dia do extrato. O AG pode lançar só no mês seguinte. Conferir no próximo extrato.")
+        add_obs(m_antes_promax, "Saída emitida antes do período do Promax (número menor que a 1ª nota do mês). Conferir no Promax do mês anterior.")
+        add_obs(conf_nota["ESTORNO_AG"].fillna(False).astype(bool), "O AG lançou débito e crédito nesta nota (devolução/estorno). A quantidade mostrada é o saldo líquido.")
+        add_obs(conf_nota["TIPOS_AG"].fillna("").str.contains("621"), "Movimento tipo 621 no AG, diferente dos usuais (Z15/Z16/Z90). Conferir se é uma nota normal.")
         conf_nota["OBSERVAÇÃO"] = obs
         conf_nota = conf_nota.drop(columns="_merge")
         MAP_INVERSO = {ambev: promax for promax, ambev in MAP_MATERIAL.items()}
