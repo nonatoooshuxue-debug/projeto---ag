@@ -34,6 +34,7 @@ MAP_MATERIAL = {
     188005: 38781,  # GARRAFEIRA 12 G 1L    <- conferir
     188006: 38782,  # GFA VIDRO 1L
     27983: 38719,   # GFA VIDRO 635ML ÂMBAR <- conferir
+    893605: 84572,  # GARRAFA CORONA 600 ML (Promax) = GARRAFA CORONA 600 ML RGB DECORADA (AG)  <- FALTAVA
     # ---- AMAZONAS ----
     101490: 38620,  # BARRIL CHOPP 50L
     138165: 38773,  # GARRAFEIRA 24 G 600ML ANTARCTICA <- conferir
@@ -58,7 +59,6 @@ MAP_FABRICA = {
 
 colunas_excluir = [
     "Número do Documento de Material",
-    "Tipo de Movimento",
     "Descrição do Movimento",
     "Texto de cabeçalho do documento",
     "Referência do Documento de Material"
@@ -68,12 +68,16 @@ ST_OK = "✅ OK"
 ST_DIV = "⚠️ DIVERGENTE"
 ST_PROMAX = "🟡 SÓ NO PROMAX"
 ST_AMBEV = "🔵 SÓ NA AMBEV"
+ST_NOTA = "🟠 NOTA EXISTE NOS DOIS, PRODUTO NÃO"
+ST_PERIODO = "🟣 PROVAVELMENTE FORA DO PERÍODO"
 
 cores = {
     ST_OK: "background-color: #1b5e20",
     ST_DIV: "background-color: #b71c1c",
     ST_PROMAX: "background-color: #8d6e00",
     ST_AMBEV: "background-color: #0d47a1",
+    ST_NOTA: "background-color: #e65100",
+    ST_PERIODO: "background-color: #4a148c",
 }
 
 def br(n):
@@ -175,22 +179,50 @@ if arquivos_1 and arquivos_2:
         # ---------- CONFERÊNCIA POR NOTA + DATA (Promax x extrato do AG) ----------
         st.divider()
 
-        ext = df_ag_filtro.dropna(subset=["Número da NF-e"]).copy()
-        # entrada do Promax vira débito no AG, então comparo em valor absoluto
-        ext["QTD_EXTRATO"] = ext["Quantidade de Crédito"] + ext["Quantidade de Débito"]
-        ext["MOV_EXTRATO"] = np.where(ext["Quantidade de Débito"] > 0, "ENTRADA", "SAIDA")  # débito = entrada no Promax
-        ext = ext.rename(columns={"Nome da revenda": "REVENDA", "Número da NF-e": "NOTA", "Código do material": "MATERIAL"})
-        ext["NOTA"] = ext["NOTA"].astype("int64")
-        ext_nota = ext.groupby(["REVENDA", "NOTA", "MATERIAL"], as_index=False).agg(
+        ext_bruto = df_ag_filtro.dropna(subset=["Número da NF-e"]).copy()
+        ext_bruto = ext_bruto.rename(columns={"Nome da revenda": "REVENDA", "Número da NF-e": "NOTA", "Código do material": "MATERIAL"})
+        ext_bruto["NOTA"] = ext_bruto["NOTA"].astype("int64")
+        ext_bruto["Tipo de Movimento"] = ext_bruto["Tipo de Movimento"].astype(str)
+
+        # Comparo pelo SALDO LÍQUIDO por nota+produto (débito - crédito).
+        # Assim, nota que foi lançada, devolvida (Z16) e lançada de novo não conta em dobro,
+        # e nota 100% estornada some em vez de virar divergência.
+        ext = ext_bruto.groupby(["REVENDA", "NOTA", "MATERIAL"], as_index=False).agg(
             DATA_EXTRATO=("Data de Lançamento", "min"),
             FABRICA_EXTRATO=("Nome da fábrica", "first"),
             DESCRIÇÃO=("Descrição do material", "first"),
-            QTD_EXTRATO=("QTD_EXTRATO", "sum"),
+            CRED=("Quantidade de Crédito", "sum"),
+            DEB=("Quantidade de Débito", "sum"),
+            TIPOS_AG=("Tipo de Movimento", lambda x: ",".join(sorted(set(x)))),
         )
+        ext["LIQ"] = ext["DEB"] - ext["CRED"]
+        ext["ESTORNO_AG"] = (ext["CRED"] > 0) & (ext["DEB"] > 0)
+        ext = ext[ext["LIQ"] != 0].copy()
+        ext["MOV_EXTRATO"] = np.where(ext["LIQ"] > 0, "ENTRADA", "SAIDA")  # débito = entrada no Promax
+        ext["QTD_EXTRATO"] = ext["LIQ"].abs()
+        ext_nota = ext[["REVENDA", "NOTA", "MATERIAL", "DATA_EXTRATO", "FABRICA_EXTRATO", "DESCRIÇÃO",
+                        "QTD_EXTRATO", "MOV_EXTRATO", "TIPOS_AG", "ESTORNO_AG"]]
+
+        # limites do extrato do AG (pra saber se a nota provavelmente caiu em outro mês)
+        ag_todo = df_agexportacao[df_agexportacao["Nome da revenda"].isin(revendas_filtro)]
+        ag_min = ag_todo["Data de Lançamento"].min()
+        ag_max = ag_todo["Data de Lançamento"].max()
 
         pn = df_final_entrada1.copy()
         pn["MATERIAL"] = pn["PRODUTO"].map(MAP_MATERIAL).fillna(pn["PRODUTO"]).astype(int)
         pn["FABRICA_PROMAX"] = pn["NOME"].str.upper().str.strip().map(MAP_FABRICA).fillna(pn["NOME"].str.strip())
+
+        # ---------- AVISO: produto do Promax que não existe no extrato (falta no MAP_MATERIAL) ----------
+        materiais_ag = set(df_agexportacao["Código do material"].dropna().astype(int))
+        sem_mapa = pn[~pn["MATERIAL"].isin(materiais_ag)][["PRODUTO", "DESCRIÇÃO"]].drop_duplicates()
+        if not sem_mapa.empty:
+            st.warning(
+                "⚠️ Estes produtos do Promax NÃO têm correspondente no extrato do AG. "
+                "Provavelmente faltam no MAP_MATERIAL do código. Enquanto isso, as notas que "
+                "têm eles vão aparecer como divergência:"
+            )
+            st.dataframe(sem_mapa, hide_index=True)
+
         pn = pn.groupby(["REVENDA", "NOTA", "MATERIAL"], as_index=False).agg(
             TIPO=("TIPO DE MOVIMENTAÇÃO", "first"),
             DATA_PROMAX=("EMISSAO", "min"),
@@ -202,15 +234,49 @@ if arquivos_1 and arquivos_2:
 
         conf_nota = ext_nota.merge(pn, on=["REVENDA", "NOTA", "MATERIAL"], how="outer", indicator=True)
         conf_nota["DIFERENÇA"] = conf_nota["QTD_PROMAX"].fillna(0) - conf_nota["QTD_EXTRATO"].fillna(0)
+
+        # a NOTA existe dos dois lados? (só o produto é que não casou)
+        chaves_promax = set(zip(pn["REVENDA"], pn["NOTA"]))
+        chaves_extrato = set(zip(ext_nota["REVENDA"], ext_nota["NOTA"]))
+        chave_linha = list(zip(conf_nota["REVENDA"], conf_nota["NOTA"]))
+        nota_nos_dois = np.array([c in chaves_promax and c in chaves_extrato for c in chave_linha])
+
+        so_promax = (conf_nota["_merge"] == "right_only") & ~nota_nos_dois
+        so_extrato = (conf_nota["_merge"] == "left_only") & ~nota_nos_dois
+
+        # nota emitida ANTES do 1º dia do extrato (lançada no AG no mês anterior)
+        m_antes_ag = so_promax & (conf_nota["DATA_PROMAX"] < ag_min)
+        # nota emitida no ÚLTIMO dia do extrato (pode entrar no AG só no mês seguinte)
+        m_fim_ag = so_promax & (conf_nota["DATA_PROMAX"] >= ag_max)
+        # saída que está no AG mas tem número MENOR que a 1ª saída do Promax do período = emitida no mês anterior
+        min_saida = pn[pn["TIPO"] == "SAIDA"].groupby("REVENDA")["NOTA"].min()
+        m_antes_promax = so_extrato & (conf_nota["MOV_EXTRATO"] == "SAIDA") & (conf_nota["NOTA"] < conf_nota["REVENDA"].map(min_saida))
+        m_periodo = (m_antes_ag | m_fim_ag | m_antes_promax).to_numpy()
+
         conf_nota["STATUS"] = np.select(
             [
+                (conf_nota["_merge"] != "both") & nota_nos_dois,
+                m_periodo,
                 conf_nota["_merge"] == "right_only",
                 conf_nota["_merge"] == "left_only",
                 conf_nota["DIFERENÇA"].abs() < 0.01,
             ],
-            [ST_PROMAX, ST_AMBEV, ST_OK],
+            [ST_NOTA, ST_PERIODO, ST_PROMAX, ST_AMBEV, ST_OK],
             default=ST_DIV,
         )
+
+        # coluna de observação explicando o motivo
+        obs = pd.Series("", index=conf_nota.index)
+        def add_obs(mask, texto):
+            mask = pd.Series(np.asarray(mask), index=conf_nota.index).fillna(False)
+            obs.loc[mask] = obs.loc[mask].where(obs.loc[mask] == "", obs.loc[mask] + " | ") + texto
+        add_obs((conf_nota["_merge"] != "both") & nota_nos_dois, "Nota existe nos dois lados, mas este produto só aparece em um deles")
+        add_obs(m_antes_ag, "Emitida antes do início do extrato do AG (provável lançamento no mês anterior)")
+        add_obs(m_fim_ag, "Emitida no último dia do extrato (pode entrar no AG só no próximo mês)")
+        add_obs(m_antes_promax, "Nº menor que a 1ª saída do Promax do período (provável emissão no mês anterior)")
+        add_obs(conf_nota["ESTORNO_AG"].fillna(False).astype(bool), "AG tem débito e crédito (devolução/estorno): comparado pelo saldo líquido")
+        add_obs(conf_nota["TIPOS_AG"].fillna("").str.contains("621"), "Movimento tipo 621 no AG (diferente de Z15/Z16/Z90): conferir se é nota normal")
+        conf_nota["OBSERVAÇÃO"] = obs
         conf_nota = conf_nota.drop(columns="_merge")
         MAP_INVERSO = {ambev: promax for promax, ambev in MAP_MATERIAL.items()}
         conf_nota["DESCRIÇÃO"] = conf_nota["DESCRIÇÃO"].fillna(conf_nota["DESC_PROMAX"])
@@ -219,7 +285,7 @@ if arquivos_1 and arquivos_2:
             "REVENDA", "NOTA", "DATA_PROMAX", "DATA_EXTRATO", "TIPO",
             "FABRICA_PROMAX", "FABRICA_EXTRATO",
             "PRODUTO_PROMAX", "MATERIAL", "DESCRIÇÃO",
-            "QTD_PROMAX", "QTD_EXTRATO", "DIFERENÇA", "STATUS",
+            "QTD_PROMAX", "QTD_EXTRATO", "DIFERENÇA", "STATUS", "TIPOS_AG", "OBSERVAÇÃO",
         ]]
 
         # ---------- RESUMO DO PERÍODO (estilo extrato de banco) ----------
@@ -263,11 +329,13 @@ if arquivos_1 and arquivos_2:
         st.dataframe(resumo.style.format({c: br for c in resumo.columns[2:]}), hide_index=True, use_container_width=True)
 
         st.subheader("DETALHE POR NOTA E PRODUTO")
-        n1, n2, n3, n4 = st.columns(4)
+        n1, n2, n3, n4, n5, n6 = st.columns(6)
         n1.metric(ST_OK, int((conf_nota["STATUS"] == ST_OK).sum()))
         n2.metric(ST_DIV, int((conf_nota["STATUS"] == ST_DIV).sum()))
         n3.metric(ST_PROMAX, int((conf_nota["STATUS"] == ST_PROMAX).sum()))
         n4.metric(ST_AMBEV, int((conf_nota["STATUS"] == ST_AMBEV).sum()))
+        n5.metric(ST_NOTA, int((conf_nota["STATUS"] == ST_NOTA).sum()))
+        n6.metric(ST_PERIODO, int((conf_nota["STATUS"] == ST_PERIODO).sum()))
 
         status_nota = st.multiselect("Filtrar status (notas):", sorted(conf_nota["STATUS"].unique()), default=sorted(conf_nota["STATUS"].unique()))
         conf_nota_vis = conf_nota[conf_nota["STATUS"].isin(status_nota)]
@@ -286,7 +354,14 @@ if arquivos_1 and arquivos_2:
         buffer_nota = io.BytesIO()
         with pd.ExcelWriter(buffer_nota, engine="openpyxl") as w:
             conf_nota.to_excel(w, sheet_name="TUDO", index=False)
-            abas = {"OK": ST_OK, "DIVERGENTE": ST_DIV, "SO_PROMAX": ST_PROMAX, "SO_EXTRATO": ST_AMBEV}
+            abas = {
+                "OK": ST_OK,
+                "DIVERGENTE": ST_DIV,
+                "SO_PROMAX": ST_PROMAX,
+                "SO_EXTRATO": ST_AMBEV,
+                "NOTA_OK_PRODUTO_NAO": ST_NOTA,
+                "FORA_DO_PERIODO": ST_PERIODO,
+            }
             for nome_aba, status in abas.items():
                 conf_nota[conf_nota["STATUS"] == status].to_excel(w, sheet_name=nome_aba, index=False)
         st.download_button(label="Baixe a CONFERÊNCIA POR NOTA, separado por status:", data=buffer_nota.getvalue(), file_name="conferencia_notas_extrato.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key="download_nota")
