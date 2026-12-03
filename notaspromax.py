@@ -351,9 +351,67 @@ if arquivos_1 and arquivos_2:
         }, na_rep="—")
         st.dataframe(tabela_nota, hide_index=True, use_container_width=True)
 
+        # ---------- EXCEL BEM FORMATADO ----------
+        from openpyxl.styles import PatternFill, Font, Alignment, Border, Side
+        from openpyxl.utils import get_column_letter
+
+        cores_excel = {  # cores claras (leitura boa no Excel)
+            ST_OK: "E8F5E9",
+            ST_DIV: "FFCDD2",
+            ST_PROMAX: "FFF3C4",
+            ST_AMBEV: "DCEBFA",
+            ST_NOTA: "FFE0B2",
+            ST_PERIODO: "E8DDF5",
+        }
+        ordem = [
+            "REVENDA", "NOTA", "STATUS", "TIPO",
+            "DATA_PROMAX", "DATA_EXTRATO", "FABRICA_PROMAX", "FABRICA_EXTRATO",
+            "PRODUTO_PROMAX", "MATERIAL", "DESCRIÇÃO",
+            "QTD_PROMAX", "QTD_EXTRATO", "DIFERENÇA", "TIPOS_AG", "OBSERVAÇÃO",
+        ]
+
+        def preparar(df):
+            d = df.sort_values(["NOTA", "MATERIAL"]).copy()
+            for c in ["DATA_PROMAX", "DATA_EXTRATO"]:
+                d[c] = pd.to_datetime(d[c]).dt.date  # tira o "00:00:00"
+            return d[ordem]
+
+        def formatar_aba(ws):
+            borda = Border(bottom=Side(style="thin", color="DDDDDD"))
+            cab = {c.value: c.column for c in ws[1]}
+            for c in ws[1]:
+                c.font = Font(bold=True, color="FFFFFF")
+                c.fill = PatternFill("solid", fgColor="1F3864")
+                c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+            ws.row_dimensions[1].height = 30
+            ws.freeze_panes = "D2"          # trava cabeçalho + REVENDA/NOTA/STATUS
+            ws.auto_filter.ref = ws.dimensions
+            larg = {"REVENDA": 20, "NOTA": 11, "STATUS": 36, "TIPO": 10, "DATA_PROMAX": 13, "DATA_EXTRATO": 13,
+                    "FABRICA_PROMAX": 16, "FABRICA_EXTRATO": 16, "PRODUTO_PROMAX": 15, "MATERIAL": 11,
+                    "DESCRIÇÃO": 42, "QTD_PROMAX": 13, "QTD_EXTRATO": 13, "DIFERENÇA": 12,
+                    "TIPOS_AG": 11, "OBSERVAÇÃO": 80}
+            for nome, col in cab.items():
+                ws.column_dimensions[get_column_letter(col)].width = larg.get(nome, 14)
+            for row in ws.iter_rows(min_row=2):
+                status = row[cab["STATUS"] - 1].value
+                cor = cores_excel.get(status)
+                for c in row:
+                    if cor:
+                        c.fill = PatternFill("solid", fgColor=cor)
+                    c.border = borda
+                for nome in ("DATA_PROMAX", "DATA_EXTRATO"):
+                    row[cab[nome] - 1].number_format = "DD/MM/YYYY"
+                    row[cab[nome] - 1].alignment = Alignment(horizontal="center")
+                for nome in ("QTD_PROMAX", "QTD_EXTRATO", "DIFERENÇA"):
+                    row[cab[nome] - 1].number_format = "#,##0.##;-#,##0.##;0"
+                for nome in ("NOTA", "MATERIAL", "PRODUTO_PROMAX", "TIPO", "TIPOS_AG"):
+                    row[cab[nome] - 1].alignment = Alignment(horizontal="center")
+                    if nome in ("NOTA", "MATERIAL", "PRODUTO_PROMAX"):
+                        row[cab[nome] - 1].number_format = "0"
+
         buffer_nota = io.BytesIO()
         with pd.ExcelWriter(buffer_nota, engine="openpyxl") as w:
-            conf_nota.to_excel(w, sheet_name="TUDO", index=False)
+            preparar(conf_nota).to_excel(w, sheet_name="TUDO", index=False)
             abas = {
                 "OK": ST_OK,
                 "DIVERGENTE": ST_DIV,
@@ -363,7 +421,9 @@ if arquivos_1 and arquivos_2:
                 "FORA_DO_PERIODO": ST_PERIODO,
             }
             for nome_aba, status in abas.items():
-                conf_nota[conf_nota["STATUS"] == status].to_excel(w, sheet_name=nome_aba, index=False)
+                preparar(conf_nota[conf_nota["STATUS"] == status]).to_excel(w, sheet_name=nome_aba, index=False)
+            for ws in w.book.worksheets:
+                formatar_aba(ws)
         st.download_button(label="Baixe a CONFERÊNCIA POR NOTA, separado por status:", data=buffer_nota.getvalue(), file_name="conferencia_notas_extrato.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key="download_nota")
 
 else:
