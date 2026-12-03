@@ -426,5 +426,80 @@ if arquivos_1 and arquivos_2:
                 formatar_aba(ws)
         st.download_button(label="Baixe a CONFERÊNCIA POR NOTA, separado por status:", data=buffer_nota.getvalue(), file_name="conferencia_notas_extrato.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key="download_nota")
 
+    # ---------- BASE GERAL: Promax (entrada + saída) + AG, de TODAS as revendas ----------
+    # não depende do filtro de revenda lá de cima: pega Itapipoca, Cruz e Amazonas de uma vez (respeita só o "De/Até")
+    st.divider()
+    st.header("BASE GERAL (PROMAX + AG) - TODAS AS REVENDAS")
+
+    todas_revendas = sorted(df_final_entrada["REVENDA"].dropna().unique())
+    inverso = {ambev: promax for promax, ambev in MAP_MATERIAL.items()}
+
+    g_promax_base = df_final_entrada[
+        df_final_entrada["EMISSAO"].dt.date.between(filtro_datamin, filtro_datamax)
+    ]
+    g_promax = pd.DataFrame({
+        "ORIGEM": "PROMAX",
+        "REVENDA": g_promax_base["REVENDA"],
+        "NOTA": g_promax_base["NOTA"].astype("Int64"),
+        "DATA": g_promax_base["EMISSAO"],
+        "TIPO": g_promax_base["TIPO DE MOVIMENTAÇÃO"],
+        "FABRICA": g_promax_base["NOME"].str.upper().str.strip().map(MAP_FABRICA).fillna(g_promax_base["NOME"].str.strip()),
+        "PRODUTO_PROMAX": g_promax_base["PRODUTO"],
+        "MATERIAL": g_promax_base["PRODUTO"].map(MAP_MATERIAL).fillna(g_promax_base["PRODUTO"]).astype("Int64"),
+        "DESCRIÇÃO": g_promax_base["DESCRIÇÃO"],
+        "QTDE": g_promax_base["QTDE"],
+        "TIPO_MOV_AG": "",
+    })
+
+    g_ag_base = df_agexportacao[
+        df_agexportacao["Nome da revenda"].isin(todas_revendas)
+        & df_agexportacao["Data de Lançamento"].dt.date.between(filtro_datamin, filtro_datamax)
+    ]
+    g_ag = pd.DataFrame({
+        "ORIGEM": "AG",
+        "REVENDA": g_ag_base["Nome da revenda"],
+        "NOTA": g_ag_base["Número da NF-e"].astype("Int64"),
+        "DATA": g_ag_base["Data de Lançamento"],
+        "TIPO": np.where(g_ag_base["Quantidade de Débito"] > 0, "ENTRADA", "SAIDA"),  # débito no AG = entrada no Promax
+        "FABRICA": g_ag_base["Nome da fábrica"],
+        "PRODUTO_PROMAX": g_ag_base["Código do material"].map(inverso),
+        "MATERIAL": g_ag_base["Código do material"].astype("Int64"),
+        "DESCRIÇÃO": g_ag_base["Descrição do material"],
+        "QTDE": g_ag_base["Quantidade de Crédito"] + g_ag_base["Quantidade de Débito"],
+        "TIPO_MOV_AG": g_ag_base["Tipo de Movimento"].astype(str),
+    })
+
+    df_geral = pd.concat([g_promax, g_ag], ignore_index=True)
+    df_geral["DATA"] = pd.to_datetime(df_geral["DATA"]).dt.date
+    df_geral = df_geral.sort_values(["REVENDA", "NOTA", "MATERIAL", "ORIGEM"]).reset_index(drop=True)
+
+    st.caption(f"{', '.join(todas_revendas)} — {len(g_promax)} linhas do Promax + {len(g_ag)} linhas do AG")
+    st.dataframe(df_geral, hide_index=True, use_container_width=True)
+
+    from openpyxl.styles import PatternFill, Font, Alignment
+    from openpyxl.utils import get_column_letter
+    buffer_2 = io.BytesIO()
+    with pd.ExcelWriter(buffer_2, engine="openpyxl") as o:
+        df_geral.to_excel(o, sheet_name="GERAL", index=False)
+        ws = o.sheets["GERAL"]
+        for c in ws[1]:
+            c.font = Font(bold=True, color="FFFFFF")
+            c.fill = PatternFill("solid", fgColor="1F3864")
+            c.alignment = Alignment(horizontal="center", vertical="center")
+        ws.freeze_panes = "C2"
+        ws.auto_filter.ref = ws.dimensions
+        larg = {"ORIGEM": 10, "REVENDA": 26, "NOTA": 11, "DATA": 12, "TIPO": 10, "FABRICA": 16,
+                "PRODUTO_PROMAX": 15, "MATERIAL": 11, "DESCRIÇÃO": 42, "QTDE": 12, "TIPO_MOV_AG": 12}
+        for col in ws[1]:
+            ws.column_dimensions[get_column_letter(col.column)].width = larg.get(col.value, 14)
+        cab = {c.value: c.column - 1 for c in ws[1]}
+        for row in ws.iter_rows(min_row=2):
+            row[cab["DATA"]].number_format = "DD/MM/YYYY"
+            row[cab["QTDE"]].number_format = "#,##0.##"
+            fundo = "FFF8E1" if row[cab["ORIGEM"]].value == "PROMAX" else "E3F2FD"  # amarelo = Promax, azul = AG
+            for c in row:
+                c.fill = PatternFill("solid", fgColor=fundo)
+    st.download_button(label="Baixe a BASE GERAL (Promax + AG, todas as revendas):", data=buffer_2.getvalue(), file_name="base_geral_promax_ag.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key="download_geral")
+
 else:
     st.info("Coloque as notas do Promax e o arquivo do AG na barra lateral pra começar.")
