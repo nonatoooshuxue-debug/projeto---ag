@@ -209,6 +209,9 @@ if arquivos_1 and arquivos_2:
         ag_max = ag_todo["Data de Lançamento"].max()
 
         pn = df_final_entrada1.copy()
+        mapeado = pn["PRODUTO"].map(MAP_MATERIAL)
+        nao_mapeados = pn.loc[mapeado.isna(), "PRODUTO"].unique()
+        st.write("Produtos sem mapeamento:", nao_mapeados)
         pn["MATERIAL"] = pn["PRODUTO"].map(MAP_MATERIAL).fillna(pn["PRODUTO"]).astype(int)
         pn["FABRICA_PROMAX"] = pn["NOME"].str.upper().str.strip().map(MAP_FABRICA).fillna(pn["NOME"].str.strip())
 
