@@ -85,6 +85,21 @@ def br(n):
     return f"{n:,.0f}".replace(",", ".")
 
 
+def limpar_codigo(serie):
+    """Converte uma coluna de códigos (PRODUTO, NOTA) em número.
+    Tenta direto; o que falhar, tenta de novo tirando o "." de milhar (ex.: "104.195" -> 104195).
+    O que continuar inválido (vazio, texto, linha de total) vira NaN."""
+    num = pd.to_numeric(serie, errors="coerce")
+    falhou = num.isna() & serie.notna()
+    if falhou.any():
+        alt = pd.to_numeric(
+            serie[falhou].astype(str).str.replace(".", "", regex=False).str.strip(),
+            errors="coerce",
+        )
+        num = num.where(~falhou, alt)
+    return num
+
+
 st.title("PRODUTOS AG - BALANÇO NOTAS DE ENTRADA E SAIDA (PROMAX E AMBEV)")
 
 arquivos_1 = st.sidebar.file_uploader("Coloque suas notas do promax:", type=["csv", "xlsx"], accept_multiple_files=True, key="uploader_notas")
@@ -129,6 +144,21 @@ if arquivos_1 and arquivos_2:
         )
         dfs.append(df_notas)
     df_final_entrada = pd.concat(dfs, ignore_index=True)
+
+    # ---------- LIMPEZA DE PRODUTO E NOTA (precisam ser números) ----------
+    # Linhas de total/rodapé, vazias ou com texto fariam o .astype(int) quebrar mais adiante.
+    df_final_entrada["PRODUTO"] = limpar_codigo(df_final_entrada["PRODUTO"])
+    df_final_entrada["NOTA"] = limpar_codigo(df_final_entrada["NOTA"])
+    invalidas = df_final_entrada["PRODUTO"].isna() | df_final_entrada["NOTA"].isna()
+    if invalidas.any():
+        st.warning(
+            f"⚠️ {int(invalidas.sum())} linha(s) do Promax sem PRODUTO ou NOTA numérico foram ignoradas. "
+            "Se não forem linhas de total/rodapé, confira o arquivo de origem:"
+        )
+        st.dataframe(df_final_entrada.loc[invalidas], hide_index=True)
+        df_final_entrada = df_final_entrada[~invalidas].copy()
+    df_final_entrada["PRODUTO"] = df_final_entrada["PRODUTO"].astype("int64")
+    df_final_entrada["NOTA"] = df_final_entrada["NOTA"].astype("int64")
 
     # sem renomear: DT. OPERACAO continua existindo, e a EMISSAO é a data que bate com o extrato do AG
     df_final_entrada["DT. OPERACAO"] = pd.to_datetime(df_final_entrada["DT. OPERACAO"], dayfirst=True, errors="coerce")
@@ -209,7 +239,7 @@ if arquivos_1 and arquivos_2:
         ag_max = ag_todo["Data de Lançamento"].max()
 
         pn = df_final_entrada1.copy()
-        pn["MATERIAL"] = pn["PRODUTO"].map(MAP_MATERIAL).fillna(pn["PRODUTO"]).astype(int)
+        pn["MATERIAL"] = pn["PRODUTO"].map(MAP_MATERIAL).fillna(pn["PRODUTO"]).astype("int64")
         pn["FABRICA_PROMAX"] = pn["NOME"].str.upper().str.strip().map(MAP_FABRICA).fillna(pn["NOME"].str.strip())
 
         # ---------- AVISO: produto do Promax que não existe no extrato (falta no MAP_MATERIAL) ----------
